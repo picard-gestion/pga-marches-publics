@@ -68,7 +68,8 @@ function fromBoamp(r){
 function fromProject(r){
  if(!/^\d+$/.test(String(r.code)))return null;
  const title=str(r.libelle),dept=uniq(String(r.departement_s_d_execution_du_marche||'').split(/[^A-Z0-9]+/i).map(x=>x.padStart(2,'0')).filter(validDep));
- return {id:'P'+r.code,kind:'projet',title,dept,certain:!!dept.length,forecast:r.date_previsionnelle_de_publication,amount:str(r.montant_estime_du_marche),buyer:'APProch',url:'https://data.economie.gouv.fr/api/explore/v2.1/catalog/datasets/projets-dachats-publics/records?where=code%3D'+r.code,lots:[{name:title,description:str(r.description),cpv:String(r.code_s_cpv||'').match(/\d{8}/g)||[]}]};
+ const cible=str(r.date_cible_de_remise_des_offres),placeId=str(r.lien_vers_la_consultation).match(/^https:\/\/(?:www\.)?marches-publics\.gouv\.fr\/entreprise\/consultation\/(\d+)(?:[/?#]|$)/i)?.[1];
+ return {id:'P'+r.code,kind:'projet',title,dept,...(/^\d{4}-\d\d-\d\d$/.test(cible)?{cible}:{}),...(placeId?{placeId}:{}),certain:!!dept.length,forecast:r.date_previsionnelle_de_publication,amount:str(r.montant_estime_du_marche),buyer:'APProch',url:'https://data.economie.gouv.fr/api/explore/v2.1/catalog/datasets/projets-dachats-publics/records?where=code%3D'+r.code,lots:[{name:title,description:str(r.description),cpv:String(r.code_s_cpv||'').match(/\d{8}/g)||[]}]};
 }
 
 const arr=v=>v==null?[]:[v].flat().filter(Boolean);
@@ -129,5 +130,5 @@ module.exports=function lecture(r,i){
  if(!a)return null;
  const {url,...reste}=a;
  reste.meta=reste.meta.filter(([k,v])=>v&&k!=='Lien de consultation');
- return {...JSON.parse(JSON.stringify(reste,(k,v)=>typeof v==='string'&&!['id','procedure','published','forecast','deadline','candidature','offre','no','parent','version'].includes(k)?textePublic(v):v)),url};
+ return {...JSON.parse(JSON.stringify(reste,(k,v)=>typeof v==='string'&&!['id','procedure','published','forecast','cible','placeId','deadline','candidature','offre','no','parent','version'].includes(k)?textePublic(v):v)),url};
 };

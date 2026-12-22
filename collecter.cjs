@@ -65,7 +65,7 @@ async function collect(i,now,lecture,request=get){
  const depuis=jour(now-60*86400000);
  // Les consultations en deux étapes peuvent n'indiquer que la date de candidature par lot.
  const sansRemise="(datelimitereponse is null and (datefindiffusion >= '"+today+"' or dateparution >= '"+depuis+"'))";
- const where=i?"date_previsionnelle_de_publication >= '"+today+"'":
+ const where=i?"(date_previsionnelle_de_publication >= '"+today+"' or date_cible_de_remise_des_offres >= '"+today+"')":
   "(nature='APPEL_OFFRE' and (datelimitereponse >= '"+today+"' or "+sansRemise+")) or (nature='RECTIFICATIF' and dateparution >= '"+depuis+"')";
  const avis=new Map(),sansRemiseRecents=new Set();
  function add(raw){
@@ -84,6 +84,13 @@ async function collect(i,now,lecture,request=get){
  }
  if(total==null)total=await pages(i,where,add,request);
  if(!total)throw Error('Aucun avis, vérifier la source');
+ if(i&&request===get){
+  const q="date_cible_de_remise_des_offres >= '"+today+"'";
+  const attendu=await get(base+'?'+new URLSearchParams({where:q,limit:1,select:'code'}));
+  const retenus=[...avis.values()].filter(x=>x.cible>=today);
+  if(retenus.length!==attendu.total_count)throw Error('Écart sur les projets avec remise prévisionnelle');
+  console.log('Contrôle APProch · '+retenus.length+' projets avec remise cible sur '+attendu.total_count+' · '+retenus.filter(x=>!x.forecast||x.forecast<today).length+' sans publication future indexée');
+ }
  const parents=new Set();
  if(!i){
   if(request===get){
