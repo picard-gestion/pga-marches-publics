@@ -1,0 +1,31 @@
+name: Veille nationale
+on:
+  schedule:
+    - cron: '17 2,8,14,20 * * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['collecter.cjs', 'lecture.cjs', '.github/workflows/veille.yml']
+concurrency:
+  group: collecte
+  cancel-in-progress: false
+permissions:
+  contents: write
+jobs:
+  collecte:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Lire les sources et contrôler les totaux
+        run: node collecter.cjs
+      - name: Publier ensemble les deux relevés complets
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -- donnees/boamp.json donnees/approch.json
+          git diff --cached --quiet || git commit -m "Relevé BOAMP et APProch vérifié"
+          git push origin HEAD:main

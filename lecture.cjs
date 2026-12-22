@@ -1,0 +1,110 @@
+'use strict';
+const norm=s=>String(s??'').toLowerCase().replace(/œ/g,'oe').replace(/æ/g,'ae').normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9]+/g,' ').trim();
+const list=x=>x==null?[]:[x].flat(),uniq=a=>Array.from(new Set(a.filter(Boolean)));
+
+const validDep=s=>/^(?:0[1-9]|1\d|2[AB1-9]|[3-8]\d|9[0-5]|97[1-8]|98[678])$/.test(s);
+
+const str=x=>String(x?.['#text']??(typeof x==='object'?'':x??'')).replace(/&quot;/gi,'"').replace(/&amp;/gi,'&').replace(/&#39;|&apos;/gi,"'").replace(/\s+/g,' ').trim();
+function visitHint(s){
+ const t=norm(s);
+ if(!/\bvisites?\b/.test(t))return '';
+ if(/\b(?:visite (?:est |sera )?(?:non obligatoire|facultative)|visite n est pas obligatoire|pas de visite|visite (?:est )?conseillee)\b/.test(t))return 'Visite à vérifier';
+ return /\bvisite (?:du site |sur site |des lieux |prealable |de site )?(?:est |sera )?obligatoire\b/.test(t)?'Visite obligatoire signalée':'Visite à vérifier'
+}
+const depOf=s=>uniq(Array.from(String(s).matchAll(/\b(97[1-8]|98[678]|[0-9]{2})\d{2,3}\b/g),m=>m[0].length===5?({'97133':'977','97150':'978'}[m[0]]||m[1]):'').filter(validDep).concat(/FRY40|la r[eé]union/i.test(s)?['974']:[],/mayotte/i.test(s)?['976']:[]));
+function fromBoamp(r){
+ if(!/^\d\d-\d+$/.test(r.idweb)||!['APPEL_OFFRE','RECTIFICATIF'].includes(r.nature))return null;
+ const doc=typeof r.donnees==='string'?JSON.parse(r.donnees):r.donnees||{},base=doc.FNSimple||doc.MAPA||{},f=base.initial||{},rect=base.rectificatif;
+ const e=doc.EFORMS?.ContractNotice,n=f.natureMarche||{},loc=f.description?.lieuExecutionLivraison,place=str(n.lieuExecution)||[str(loc?.cp),str(loc?.ville)].filter(Boolean).join(' ');
+ const area=depOf(place),service=list(r.type_marche).includes('SERVICES');
+ const a={id:r.idweb,kind:'avis',title:str(r.objet),buyer:str(r.nomacheteur),published:r.dateparution,deadline:r.datelimitereponse||'',place,dept:area.length?area:list(r.code_departement_prestation||r.code_departement),certain:!!(area.length||r.code_departement_prestation?.length),lots:[],study:service&&/maitrise d oeuvre|architecte|diagnostic|etude de/.test(norm(r.objet)),url:'https://www.boamp.fr/pages/avis/?q=idweb%3A'+r.idweb};
+ if(rect||r.nature==='RECTIFICATIF'){a.parent=rect?.avisInitial?.idWeb||r.idweb;a.change=str(rect?.infosRectif)||'Rectificatif à relire';a.uncertain=true}
+ if(e){
+   a.procedure=str(e['cbc:ID']);
+   a.version=str(e['cbc:VersionID']);
+   const changes=e['ext:UBLExtensions']?.['ext:UBLExtension']?.['ext:ExtensionContent']?.['efext:EformsExtension']?.['efac:Changes'];
+   if(changes)a.change=list(changes['efac:Change']).map(c=>str(c['efbc:ChangeDescription'])).join(' • ')||'Avis modifié';
+   const segments=list(e['cac:ProcurementProjectLot']);
+   for(let lot of segments){
+     let z=lot['cac:ProcurementProject']||{},adr=list(z['cac:RealizedLocation']).map(o=>o['cac:Address']).filter(Boolean),place=adr.map(y=>[str(y['cbc:PostalZone']),str(y['cbc:CityName'])].join(' ').trim()).join(' · ');
+     const cpv=uniq([z['cac:MainCommodityClassification'],...list(z['cac:AdditionalCommodityClassification'])].map(c=>str(c?.['cbc:ItemClassificationCode'])));
+     let date=lot['cac:TenderingProcess']?.['cac:TenderSubmissionDeadlinePeriod'],dt=str(date?.['cbc:EndDate']).slice(0,10)+'T'+str(date?.['cbc:EndTime']);
+     const ref=str(z['cbc:ID']),external=str(lot['cbc:ID']);
+     const no=segments.length===1?'':(/^(?:lot[ -]*)?\d{1,3}[a-z]?$/i.test(ref)?ref.replace(/^lot[ -]*/i,''):external);
+     a.lots.push({no,visit:visitHint(JSON.stringify(lot)),name:str(z['cbc:Name'])||str(z['cbc:Description']),description:str(z['cbc:Description']),place,dept:depOf(place),cpv,deadline:/(Z|[+-]\d\d:\d\d)$/.test(dt)&&Number.isFinite(Date.parse(dt))?dt:''});
+   }
+ }else for(let lot of list(f.lots?.lot)){
+   const raw=str(lot.description),m=raw.match(/^(?:lot\s*)?(?:n[°ºo]\s*)?(\d+[a-z]?)\s*[:.\-–]\s*/i);
+   const explicit=raw.match(/^lot\s*(?:n[°ºo]\s*)?(\d+[a-z]?)\s+/i);
+   const fromText=String(n.description||'').split(/\r?\n/).map(line=>line.trim().match(/^lot\s*(?:n[°ºo]\s*)?(\d+[a-z]?)\s*[:.\-–]\s*(.+)$/i)).filter(line=>line&&norm(line[2]).length>=5&&norm(raw).startsWith(norm(line[2])));
+   const no=str(lot.numLot)||m?.[1]||explicit?.[1]||(fromText.length===1?fromText[0][1]:'');
+   a.lots.push({no,name:raw.slice(m?.[0].length||explicit?.[0].length||0),place:str(lot.lieuExecutionLivraison),dept:depOf(str(lot.lieuExecutionLivraison)),cpv:list(lot.codeCPV?.objetPrincipal?.classPrincipale).map(str)});
+ }
+ if(!a.lots.length){
+   a.nonAlloti=Object.prototype.hasOwnProperty.call(n.lotsMarche||{},'non')&&!Object.prototype.hasOwnProperty.call(n.lotsMarche||{},'oui');
+   a.uncertain=!!a.uncertain||!a.nonAlloti;
+   a.lots.push({no:'',name:a.title,description:str(n.description||f.caracteristiques?.principales),cpv:list(n.codeCPV?.objetPrincipal?.classPrincipale).map(str)})
+ }
+ a.visit=a.lots.length===1?visitHint(JSON.stringify(doc)):e?visitHint(JSON.stringify({...e,'cac:ProcurementProjectLot':null})):visitHint(JSON.stringify(f.informComplementaire||{}));
+ return a;
+}
+function fromProject(r){
+ if(!/^\d+$/.test(String(r.code)))return null;
+ const title=str(r.libelle),dept=uniq(String(r.departement_s_d_execution_du_marche||'').split(/[^A-Z0-9]+/i).map(x=>x.padStart(2,'0')).filter(validDep));
+ return {id:'P'+r.code,kind:'projet',title,dept,certain:!!dept.length,forecast:r.date_previsionnelle_de_publication,amount:str(r.montant_estime_du_marche),buyer:'APProch',url:'https://data.economie.gouv.fr/api/explore/v2.1/catalog/datasets/projets-dachats-publics/records?where=code%3D'+r.code,lots:[{name:title,description:str(r.description),cpv:String(r.code_s_cpv||'').match(/\d{8}/g)||[]}]};
+}
+
+const arr=v=>v==null?[]:[v].flat().filter(Boolean);
+const val=v=>String(v?.['#text']??(typeof v==='object'?'':v??'')).replace(/\s+/g,' ').trim();
+const ext=v=>v?.['ext:UBLExtensions']?.['ext:UBLExtension']?.['ext:ExtensionContent']?.['efext:EformsExtension']||{};
+const id=v=>val(v?.['cbc:ID']);
+const euros=v=>Number(v).toLocaleString('fr-FR',{minimumFractionDigits:2,maximumFractionDigits:2})+' €';
+function argent(v){
+ const n=val(v),dev=v?.['@currencyID']||v?.['@devise'];
+ return !n?'':dev==='EUR'&&/^\d+(\.\d+)?$/.test(n)?euros(n):n+(dev?' '+dev:'');
+}
+function criteres(lot){
+ const c=lot?.['cac:TenderingTerms']?.['cac:AwardingTerms']?.['cac:AwardingCriterion'];
+ return arr(c).flatMap(x=>arr(x['cac:SubordinateAwardingCriterion']||x)).map(x=>{
+  const p=ext(x)['efac:AwardCriterionParameter'],nom=val(x['cbc:Description'])||val(x['cbc:Name']);
+  const poids=val(p?.['efbc:ParameterCode'])==='per-exa'?val(p['efbc:ParameterNumeric']):'';
+  return nom&&nom+(poids?' ('+poids+' %)':'');
+ }).filter(Boolean).join(' · ');
+}
+function infos(a,r){
+ if(!a)return a;
+ if(a.kind==='projet'){
+  a.meta=[['Statut du projet',r.statut],['Publication sur le marché de l’inclusion',r.a_publier_sur_le_site_du_marche_de_l_inclusion],['Nomenclature hospitalière',r.nomenclature_hospitalier],['SIREN acheteur',r.siren_de_l_entite_acheteuse],['Catégorie',r.categorie_d_achat],['Procédure',r.type_de_procedure],['Durée prévisionnelle (mois)',r.duree_previsionnelle_du_marche],['Remise envisagée, à confirmer',r.date_cible_de_remise_des_offres],['Marché réservé',r.marche_reserve],['Considérations sociales',r.considerations_sociales],['Environnement',r.considerations_environnementales],['Espace d’échanges',r.etat_de_l_espace_d_echanges],['Lien de consultation',/^https:\/\/[^\s<>]+$/i.test(r.lien_vers_la_consultation)?r.lien_vers_la_consultation:'']];
+  return a;
+ }
+ const doc=typeof r.donnees==='string'?JSON.parse(r.donnees):r.donnees||{},c=doc.EFORMS?.ContractNotice||doc.EFORMS?.ContractAwardNotice;
+ if(a.kind==='avis'){
+  a.refsReprise=[...new Set((typeof r.donnees==='string'?r.donnees:JSON.stringify(doc)).replace(/\bno(?=\d\d-)/gi,' ').match(/\b\d\d-\d{3,7}\b/g)||[])].filter(x=>x!==a.id).slice(0,40);
+  a.indiceRelance=/\brelance(?:s|e|é|ée)?\b/i.test([a.title,doc.OBJET?.OBJET_COMPLET,doc.OBJET?.QUANTITE,doc.FNSimple?.initial?.autresInformations?.autresInformComplementaire].join(' '));
+ }
+ const base=doc.FNSimple||doc.MAPA||{},f=base.initial||base.attribution||{},n=f.natureMarche||{};
+ const budget=c?.['cac:ProcurementProject']?.['cac:RequestedTenderTotal'];
+ a.budget=argent(budget?.['cbc:EstimatedOverallContractAmount']||n.valeurEstimee);
+ a.meta=[['Procédure',r.procedure_libelle],['Référence',r.contractfolderid],['Durée (mois)',n.dureeMois],['Plafond du cadre',argent(ext(budget)['efbc:FrameworkMaximumAmount'])],['Critères publiés',n.criteresAttrib||f.procedure?.criteresAttrib],['Description du marché',n.description||val(c?.['cac:ProcurementProject']?.['cbc:Description'])]];
+ if(a.dept)a.dept=a.dept.map(x=>/^\d$/.test(x)?'0'+x:x);
+ const lots=arr(c?.['cac:ProcurementProjectLot']);
+ for(const [i,l] of a.lots.entries()){
+  const lot=a.kind==='resultat'?lots.find(x=>id(x)===l.codeLot):lots[i];
+  l.crit=criteres(lot);
+  l.estime=argent(lot?.['cac:ProcurementProject']?.['cac:RequestedTenderTotal']?.['cbc:EstimatedOverallContractAmount']);
+ }
+ return a;
+}
+
+// Écarter les coordonnées directes et les liens intégrés aux textes.
+// Les liens vers les annonces officielles sont produits à partir de leur identifiant.
+function textePublic(s){
+ return s.replace(/https?:\/\/\S+/gi,'[lien dans l’avis]').replace(/[^\s"<>;,]*@[^\s"<>;,]*/g,'[contact dans l’avis]').replace(/(?:\+33|\+262|0)[ .()-]*[1-9](?:[ .()-]*\d){8}\b/g,'[téléphone dans l’avis]');
+}
+module.exports=function lecture(r,i){
+ const a=infos(i?fromProject(r):fromBoamp(r),r);
+ if(!a)return null;
+ const {url,...reste}=a;
+ reste.meta=reste.meta.filter(([k,v])=>v&&k!=='Lien de consultation');
+ return {...JSON.parse(JSON.stringify(reste,(k,v)=>typeof v==='string'&&!['id','procedure','published','forecast','deadline','no','parent','version'].includes(k)?textePublic(v):v)),url};
+};
