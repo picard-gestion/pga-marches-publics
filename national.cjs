@@ -46,6 +46,10 @@ function profile(values){
   let u;try{u=new URL(String(value).replace(/&amp;/g,'&'))}catch{continue}
   if(!hosts.has(u.hostname)||u.protocol!=='https:'||u.port||u.username||u.password)continue;
   const path=u.pathname+u.search;
+  const org=u.searchParams.get('orgAcronyme'),id=u.searchParams.get('id');
+  if(/^\/(?:index\.php)?$/i.test(u.pathname)&&/^Entreprise\.Entreprise(?:AdvancedSearch|DetailsConsultation)$/i.test(u.searchParams.get('page'))&&/^\d+$/.test(id)&&org&&/^[\w-]+$/.test(org)&&!['www.marches-publics.info','www.achatpublic.com'].includes(u.hostname))return u.origin+'/entreprise/consultation/'+id+'?orgAcronyme='+org;
+  const aws=path.match(/^\/mpiaws\/index\.cfm\?fuseaction=dematEnt\.login&type=DCE&IDM=(\d+)$/i);
+  if(aws&&u.hostname==='www.marches-publics.info')return u.origin+'/mpiaws/index.cfm?fuseaction=dematEnt.login&type=DCE&IDM='+aws[1];
   if(/^\/(?:(?:app\.php\/)?entreprise\/consultation\/\d+\?orgAcronyme=[\w-]+|\?page=Entreprise\.EntrepriseAdvancedSearch&AllCons&id=\d+&orgAcronyme=[\w-]+|mpiaws\/index\.cfm\?fuseaction=dematEnt\.login&type=DCE&IDM=\d+|sdm\/ach\/pub\/affichePub\.do\?(?:selectedMenu=a-pub&)?PCSLID=[\w-]+(?:&cycNum=\d+)?|entreprise\/detailConsultation\.php\?key=\d+|appel-offre\/\d+|detail-consultation\/\d+\/\d+)$/i.test(path))return u.origin+path;
   home||=u.origin+'/';
  }
@@ -53,7 +57,7 @@ function profile(values){
 }
 function enrich(a,r){
  const d=typeof r.donnees==='string'?JSON.parse(r.donnees):r.donnees,urls=[];
- JSON.stringify(d,(k,v)=>{if(/^(?:cbc:BuyerProfileURI|cbc:URI|urlProfilAcheteur|urlProfilAch|URL_PROFIL_ACHETEUR|URL_DOCUMENT|URL_PARTICIPATION)$/.test(k))urls.push(v?.['#text']||v);return v});
+ JSON.stringify(d,(k,v)=>{if(/^(?:urlDocConsul|cbc:BuyerProfileURI|cbc:URI|cbc:EndpointID|cbc:AccessToolsURI|urlProfilAcheteur|urlProfilAch|URL_PROFIL_ACHETEUR|URL_DOCUMENT|URL_PARTICIPATION)$/.test(k))urls.push(v?.['#text']||v);return v});
  const p=profile(urls);if(p)a.profil=p;
  const ref=uuid(r.contractfolderid);if(ref)a.referenceUE=ref;
  return a;
