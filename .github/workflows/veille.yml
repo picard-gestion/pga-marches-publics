@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['collecter.cjs', 'lecture.cjs', 'national.cjs', '.github/workflows/veille.yml']
+    paths: ['collecter.cjs', 'lecture.cjs', 'national.cjs', 'profils.cjs', '.github/workflows/veille.yml']
 concurrency:
   group: collecte
   cancel-in-progress: false
