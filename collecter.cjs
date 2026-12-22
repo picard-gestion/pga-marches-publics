@@ -143,10 +143,17 @@ function publier(dir,flux){
 }
 async function main(){
  const lire=require('./lecture.cjs'),now=Date.now();
- for(let i=0;i<2;i++){
-  const result=await collect(i,now,lire);
-  publier(process.argv[2]||'donnees',result);
- }
+ const national=require('./national.cjs'),dir=process.argv[2]||'donnees';
+ const ted=national.scan(now).catch(e=>{console.warn('TED indisponible',e.message);return null});
+ const b=await collect(0,now,(r,i)=>national.enrich(lire(r,i),r)),a=await collect(1,now,lire);
+ const raw=await ted;
+ if(raw)try{
+  const c=structuredClone(b.rows),supp=national.join(c,raw,now);
+  if(Buffer.byteLength(JSON.stringify({...b,rows:c,national:supp}))>46500000)throw Error('Volume TED excessif');
+  b.rows=c;b.national=supp;console.log('TED',supp.stats);
+ }catch(e){console.warn('TED non intégré',e.message)}
+ if(!b.national){b.national={indisponible:true};console.log('::warning::TED incomplet, relevé BOAMP et APProch conservé')}
+ publier(dir,b);publier(dir,a);
 }
 module.exports={sources,pages,collect,publier};
 if(require.main===module)main().catch(e=>{console.error(e.message);process.exitCode=1});
