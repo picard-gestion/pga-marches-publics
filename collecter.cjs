@@ -62,23 +62,38 @@ async function exportComplet(i,where,consume){
 }
 async function collect(i,now,lecture,request=get){
  const [source,base,,,producteur]=sources[i],today=jour(now-86400000);
+ const depuis=jour(now-60*86400000);
+ // Les consultations en deux étapes peuvent n'indiquer que la date de candidature par lot.
+ const sansRemise="(datelimitereponse is null and (datefindiffusion >= '"+today+"' or dateparution >= '"+depuis+"'))";
  const where=i?"date_previsionnelle_de_publication >= '"+today+"'":
-  "(nature='APPEL_OFFRE' and datelimitereponse >= '"+today+"') or (nature='RECTIFICATIF' and dateparution >= '"+jour(now-60*86400000)+"')";
- const avis=new Map();
+  "(nature='APPEL_OFFRE' and (datelimitereponse >= '"+today+"' or "+sansRemise+")) or (nature='RECTIFICATIF' and dateparution >= '"+depuis+"')";
+ const avis=new Map(),sansRemiseRecents=new Set();
  function add(raw){
   const x=lecture(raw,i);
   if(!x?.id||!x.lots?.length)throw Error('Fiche sans identifiant ou lots');
+  // La fin de diffusion sert au tri des avis sans échéance et ne devient jamais une date de dépôt.
+  if(!i&&raw.nature==='APPEL_OFFRE'&&!raw.datelimitereponse&&raw.datefindiffusion&&raw.datefindiffusion<today)
+   for(const l of x.lots)if(!l.deadline)l.diffusionTerminee=true;
+  if(!i&&raw.nature==='APPEL_OFFRE'&&raw.datelimitereponse==null&&raw.dateparution>=depuis)sansRemiseRecents.add(x.id);
   avis.set(x.id,x);
  }
  let total;
  if(request===get){
   try{total=await exportComplet(i,where,add)}
-  catch(e){console.warn(source,e.message,'· reprise par pages');avis.clear()}
+  catch(e){console.warn(source,e.message,'· reprise par pages');avis.clear();sansRemiseRecents.clear()}
  }
  if(total==null)total=await pages(i,where,add,request);
  if(!total)throw Error('Aucun avis, vérifier la source');
  const parents=new Set();
  if(!i){
+  if(request===get){
+   // Contre-comptage indépendant de la sélection principale pour ne pas perdre les procédures sans date d’offre.
+   const filtre="nature='APPEL_OFFRE' and dateparution >= '"+depuis+"' and datelimitereponse is null";
+   const attendu=await get(base+'?'+new URLSearchParams({where:filtre,limit:1,select:'idweb'}));
+   const sansDate=[...sansRemiseRecents].map(id=>avis.get(id));
+   if(sansDate.length!==attendu.total_count)throw Error('Écart sur les consultations sans date de remise : '+sansDate.length+'/'+attendu.total_count);
+   console.log('Contrôle BOAMP · '+sansDate.length+' avis sans remise indexée sur '+attendu.total_count+' · '+sansDate.filter(x=>x.lots.some(l=>l.candidature)).length+' avec date de candidature');
+  }
   const traites=new Set(),clos=new Set();
   // Reports vérifiés sur les profils acheteurs, même si la date indexée a expiré.
   const reports=now<Date.parse('2027-01-12T10:00:00+01:00')?['26-105576']:[];
@@ -104,6 +119,7 @@ async function collect(i,now,lecture,request=get){
    else x.uncertain=true;
   }
   for(const id of clos)parents.delete(id);
+  for(const x of avis.values())if(x.lots.some(l=>l.diffusionTerminee)&&x.lots.every(l=>l.diffusionTerminee||Date.parse(l.deadline)<now)&&!parents.has(x.id))x.clos=true;
  }
  const rows=[...avis.values()].sort((a,b)=>a.id.localeCompare(b.id));
  return {version:1,source,producteur,licence:'Licence Ouverte 2.0',origine:base,stamp:now,total,unlinked:[...parents].filter(x=>!avis.has(x)).length,count:rows.length,rows};

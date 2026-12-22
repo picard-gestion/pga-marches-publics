@@ -12,6 +12,22 @@ function visitHint(s){
  return /\bvisite (?:du site |sur site |des lieux |prealable |de site )?(?:est |sera )?obligatoire\b/.test(t)?'Visite obligatoire signalée':'Visite à vérifier'
 }
 const depOf=s=>uniq(Array.from(String(s).matchAll(/\b(97[1-8]|98[678]|[0-9]{2})\d{2,3}\b/g),m=>m[0].length===5?({'97133':'977','97150':'978'}[m[0]]||m[1]):'').filter(validDep).concat(/FRY40|la r[eé]union/i.test(s)?['974']:[],/mayotte/i.test(s)?['976']:[]));
+// eForms distingue la candidature, l'offre et les demandes de renseignements.
+function dateDepot(p){
+ const date=str(p?.['cbc:EndDate']),time=str(p?.['cbc:EndTime']);
+ const day=date.slice(0,10),value=day+'T'+time;
+ if(!/^\d{4}-\d\d-\d\d(?:Z|[+-]\d\d:\d\d)?$/.test(date)||!/^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?(?:Z|[+-]\d\d:\d\d)$/.test(time))return '';
+ if(!Number.isFinite(Date.parse(value))||new Date(day+'T00:00:00Z').toISOString().slice(0,10)!==day)return '';
+ return value;
+}
+function datesLot(process){
+ const dates=k=>uniq(list(process).flatMap(p=>list(p?.[k])).map(dateDepot));
+ const offres=dates('cac:TenderSubmissionDeadlinePeriod'),candidatures=dates('cac:ParticipationRequestReceptionPeriod');
+ const offre=offres.length===1?offres[0]:'';
+ if(!list(process).some(p=>p?.['cac:ParticipationRequestReceptionPeriod']))return {deadline:offre};
+ const candidature=candidatures.length===1?candidatures[0]:'';
+ return {deadline:candidature,candidature,offre,typeEcheance:'candidature',...(!candidature?{uncertain:true}:{})};
+}
 function fromBoamp(r){
  if(!/^\d\d-\d+$/.test(r.idweb)||!['APPEL_OFFRE','RECTIFICATIF'].includes(r.nature))return null;
  const doc=typeof r.donnees==='string'?JSON.parse(r.donnees):r.donnees||{},base=doc.FNSimple||doc.MAPA||{},f=base.initial||{},rect=base.rectificatif;
@@ -28,10 +44,10 @@ function fromBoamp(r){
    for(let lot of segments){
      let z=lot['cac:ProcurementProject']||{},adr=list(z['cac:RealizedLocation']).map(o=>o['cac:Address']).filter(Boolean),place=adr.map(y=>[str(y['cbc:PostalZone']),str(y['cbc:CityName'])].join(' ').trim()).join(' · ');
      const cpv=uniq([z['cac:MainCommodityClassification'],...list(z['cac:AdditionalCommodityClassification'])].map(c=>str(c?.['cbc:ItemClassificationCode'])));
-     let date=lot['cac:TenderingProcess']?.['cac:TenderSubmissionDeadlinePeriod'],dt=str(date?.['cbc:EndDate']).slice(0,10)+'T'+str(date?.['cbc:EndTime']);
+     const dates=datesLot(lot['cac:TenderingProcess']);
      const ref=str(z['cbc:ID']),external=str(lot['cbc:ID']);
      const no=segments.length===1?'':(/^(?:lot[ -]*)?\d{1,3}[a-z]?$/i.test(ref)?ref.replace(/^lot[ -]*/i,''):external);
-     a.lots.push({no,visit:visitHint(JSON.stringify(lot)),name:str(z['cbc:Name'])||str(z['cbc:Description']),description:str(z['cbc:Description']),place,dept:depOf(place),cpv,deadline:/(Z|[+-]\d\d:\d\d)$/.test(dt)&&Number.isFinite(Date.parse(dt))?dt:''});
+     a.lots.push({no,visit:visitHint(JSON.stringify(lot)),name:str(z['cbc:Name'])||str(z['cbc:Description']),description:str(z['cbc:Description']),place,dept:depOf(place),cpv,...dates});
    }
  }else for(let lot of list(f.lots?.lot)){
    const raw=str(lot.description),m=raw.match(/^(?:lot\s*)?(?:n[°ºo]\s*)?(\d+[a-z]?)\s*[:.\-–]\s*/i);
@@ -45,6 +61,7 @@ function fromBoamp(r){
    a.uncertain=!!a.uncertain||!a.nonAlloti;
    a.lots.push({no:'',name:a.title,description:str(n.description||f.caracteristiques?.principales),cpv:list(n.codeCPV?.objetPrincipal?.classPrincipale).map(str)})
  }
+ if(r.nature==='APPEL_OFFRE'&&!a.deadline)for(const l of a.lots)if(!l.deadline)l.dateAConfirmer=true;
  a.visit=a.lots.length===1?visitHint(JSON.stringify(doc)):e?visitHint(JSON.stringify({...e,'cac:ProcurementProjectLot':null})):visitHint(JSON.stringify(f.informComplementaire||{}));
  return a;
 }
@@ -90,6 +107,12 @@ function infos(a,r){
  const lots=arr(c?.['cac:ProcurementProjectLot']);
  for(const [i,l] of a.lots.entries()){
   const lot=a.kind==='resultat'?lots.find(x=>id(x)===l.codeLot):lots[i];
+  if(l.typeEcheance==='candidature'){
+   const label='Date limite de candidature'+(a.lots.length>1?' · lot '+(l.no||i+1):'');
+   const d=l.candidature;
+   const heure=d?d.slice(8,10)+'/'+d.slice(5,7)+'/'+d.slice(0,4)+' à '+d.slice(11,16)+' UTC'+(d.endsWith('Z')?'+00:00':d.slice(-6)):'à vérifier sur l’avis';
+   a.meta.push([label,heure+' · Étape de sélection des candidats']);
+  }
   l.crit=criteres(lot);
   l.estime=argent(lot?.['cac:ProcurementProject']?.['cac:RequestedTenderTotal']?.['cbc:EstimatedOverallContractAmount']);
  }
@@ -106,5 +129,5 @@ module.exports=function lecture(r,i){
  if(!a)return null;
  const {url,...reste}=a;
  reste.meta=reste.meta.filter(([k,v])=>v&&k!=='Lien de consultation');
- return {...JSON.parse(JSON.stringify(reste,(k,v)=>typeof v==='string'&&!['id','procedure','published','forecast','deadline','no','parent','version'].includes(k)?textePublic(v):v)),url};
+ return {...JSON.parse(JSON.stringify(reste,(k,v)=>typeof v==='string'&&!['id','procedure','published','forecast','deadline','candidature','offre','no','parent','version'].includes(k)?textePublic(v):v)),url};
 };
