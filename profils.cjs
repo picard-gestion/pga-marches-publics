@@ -12,6 +12,8 @@ function date(s){
  const d=m[3]+'-'+String(i).padStart(2,'0')+'-'+m[1].padStart(2,'0');
  return i&&Number.isFinite(Date.parse(d))&&new Date(d).toISOString().startsWith(d)?d:'';
 }
+// Lecture régionale sur demande, en dehors de la rotation nationale.
+const region=new Map([['nc','https://portail.marchespublics.nc/index.php'],['gp','https://www.eguadeloupe.com']]);
 function parse(s,i){
  const n=text(s).match(/Nombre de résultats\s*:\s*([\d ]+)\s*Afficher/i),p=s.match(/numPageTop" type="text" value="(\d+)"/);
  if(!n&&/Aucun résultat trouvé/i.test(text(s)))return {total:0,page:1,items:[]};
@@ -27,8 +29,10 @@ function parse(s,i){
   const published=date(text(v.split('cons_intitule')[0]));
   const name=text(v.split('<!-- BEGIN REFERENCE')[1]?.split('<!--END REFERENCE')[0]).split(' | ').slice(1).join(' ')||text(v).split(' | ')[1]?.split(' Objet :')[0]||'';
   const objet=text(v.split('<!-- BEGIN OBJET -->')[1]?.split('<!-- END OBJET -->')[0]);
-  const url='https://'+sites[i]+'/entreprise/consultation/'+key+'?orgAcronyme='+buyer;
-  return {url,key,buyer,dept,published,day:date(limit),name,objet};
+  const url=(region.get(i)||'https://'+sites[i])+'/entreprise/consultation/'+key+'?orgAcronyme='+buyer;
+  const ligne=region.has(i)?text(v):'';
+  const extra=ligne?{heure:limit.match(/\b\d\d:\d\d\b/)?.[0],categorie:ligne.split('> ')[1]?.split(/ \d{1,2} /)[0],ref:ligne.split(' | ')[0].split(/ 20\d\d /).pop(),organisme:ligne.split('Organisme : ')[1]?.split(' (')[0]}:{};
+  return {url,key,buyer,dept,published,day:date(limit),name,objet,...extra};
  });
  return {page,total,items};
 }
@@ -43,7 +47,7 @@ async function request(url,body,jar){
  return r.text();
 }
 async function catalogue(i,get=request){
- const url='https://'+sites[i]+'/?page=Entreprise.EntrepriseAdvancedSearch&AllCons',jar={},seen=new Map();
+ const url=region.has(i)?region.get(i)+(i==='nc'?'':'/')+'?AllCons=&page=Entreprise.EntrepriseAdvancedSearch':'https://'+sites[i]+'/?page=Entreprise.EntrepriseAdvancedSearch&AllCons',jar={},seen=new Map();
  let html=await get(url,null,jar),d=parse(html,i),total=d.total,page=1,size=10;
  if(!total)return {total,pages:1,items:[]};
  async function next(event){
@@ -73,7 +77,11 @@ async function aws(get=request){
   if(get===request&&pages)await wait(950);
   const html=await get(url,new URLSearchParams({IDE:'EC',IDN:'X',IDP:'X',IDR:'X',...opts}));pages++;
   const n=text(html).match(/trouve\s+(\d+)\s+avis/i);
-  if(!n)throw Error('total AWS absent');
+  // Le portail renvoie une phrase seule pour une journée vide, notamment avant
+  // la première publication. La page précédente reste à lire dans tous les cas.
+  const vide=norm(html).includes('il n y a pas d avis correspondant aux criteres selectionnes dans la base de donnees en ce moment');
+  if(vide&&!n&&!html.includes('refPub='))return 0;
+  if(!n||vide)throw Error('total AWS absent ou contradictoire');
   const count=Number(n[1]),a=html.split('refPub=').slice(1);
   if(!a.length&&count&&!opts.IDN){
    let sub=0;for(const IDN of ['T','S','F'])sub+=await read({...opts,IDN});
@@ -101,7 +109,10 @@ function categories(x){
  const words=norm(x.name+' '+x.objet);
  return terms.filter(([,re])=>re.test(words)).map(([l])=>l);
 }
-const canon=u=>String(u||'').replace('/app.php/','/').replace(/\/\?page=Entreprise.EntrepriseAdvancedSearch&AllCons&id=(\d+)&orgAcronyme=/,'/entreprise/consultation/$1?orgAcronyme=');
+const canon=u=>{
+ const aws=String(u||'').match(/^https:\/\/www\.marches-publics\.info\/mpiaws\/index\.cfm\?.*?[?&]idm=(\d+)(?:&|$)/i);
+ return aws?'AWS:'+aws[1]:String(u||'').replace('/app.php/','/').replace(/\/\?page=Entreprise.EntrepriseAdvancedSearch&AllCons&id=(\d+)&orgAcronyme=/,'/entreprise/consultation/$1?orgAcronyme=');
+};
 async function scan(){
  const end=Date.now()+1000*60*13;
  return Promise.all(sites.map(async(host,i)=>{
@@ -116,7 +127,7 @@ async function scan(){
   return null;
  }));
 }
-function project(base,feeds,stamp,previous){
+function project(base,feeds,stamp,previous,signal){
  const known=new Map(),index=new Map(),stat=[],rows=[];
  for(const a of base)if(!a.clos&&!a.parent){
   if(a.profil&&a.profil.split('/')[3])known.set(canon(a.profil),a);
@@ -140,13 +151,18 @@ function project(base,feeds,stamp,previous){
   for(const x of data.items){
    if(/^(?:consultation de test|test |test$|consultation test|essai de dematerialisation)/.test(norm(x.name))){s.tests++;continue}
    const byTitle=index.get(norm(x.name));
-   const a=known.get(x.url)||(byTitle&&byTitle.profil?.startsWith('https://'+host+'/')&&x.day&&byTitle.lots.some(l=>(l.deadline||byTitle.deadline||'').slice(0,10)===x.day)?byTitle:null);
+   const a=known.get(canon(x.url))||(byTitle&&byTitle.profil?.startsWith('https://'+host+'/')&&x.day&&byTitle.lots.some(l=>(l.deadline||byTitle.deadline||'').slice(0,10)===x.day)?byTitle:null);
    if(a){
     s.rapproches++;
     if(links&&!a.profil?.split('/')[3])a.profil=x.url;
     continue;
    }
-   if(!links){s.controleSeul++;continue}
+   if(!links){
+    s.controleSeul++;
+    // Signal strictement local, séparé du JSON public. Aucune reprise de texte ni de lien AWS.
+    if(i===9&&signal)signal({ref:x.key,idm:x.url.match(/[?&]IDM=(\d+)/i)?.[1]||'',categories:categories(x),rapprochementPossible:byTitle?.id||''});
+    continue;
+   }
    const tags=categories(x),id='PA-'+i+'-'+x.key+'-'+x.buyer;
    if(!x.day)s.sansJour++;
    const title=(tags.length?tags.join(' · '):'Objet à consulter')+' · '+x.key;
@@ -159,4 +175,4 @@ function project(base,feeds,stamp,previous){
  }
  return {version:1,stat,rows:rows.sort((a,b)=>a.id.localeCompare(b.id))};
 }
-module.exports={sites,parse,catalogue,aws,norm,scan,project};
+module.exports={sites,parse,catalogue,aws,norm,scan,project,categories};

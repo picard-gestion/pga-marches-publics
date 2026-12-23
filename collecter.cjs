@@ -65,12 +65,19 @@ async function collect(i,now,lecture,request=get){
  const depuis=jour(now-60*86400000);
  // Les consultations en deux étapes peuvent n'indiquer que la date de candidature par lot.
  const sansRemise="(datelimitereponse is null and (datefindiffusion >= '"+today+"' or dateparution >= '"+depuis+"'))";
+ // Un report eForms peut être décrit dans le texte sans actualisation des champs de date.
+ const modifies="(datefindiffusion >= '"+today+"' or (dateparution >= '"+depuis+"' and search(donnees, 'ChangeDescription')))";
  const where=i?"(date_previsionnelle_de_publication >= '"+today+"' or date_cible_de_remise_des_offres >= '"+today+"')":
-  "(nature='APPEL_OFFRE' and (datelimitereponse >= '"+today+"' or "+sansRemise+")) or (nature='RECTIFICATIF' and dateparution >= '"+depuis+"')";
+  "(nature='APPEL_OFFRE' and (datelimitereponse >= '"+today+"' or "+sansRemise+" or "+modifies+")) or (nature='RECTIFICATIF' and dateparution >= '"+depuis+"')";
  const avis=new Map(),sansRemiseRecents=new Set();
  function add(raw){
   const x=lecture(raw,i);
   if(!x?.id||!x.lots?.length)throw Error('Fiche sans identifiant ou lots');
+  if(!i&&x.change&&!x.parent&&Date.parse(x.deadline)<now&&
+     /(?:date limite|report|remise des (?:offres|plis)|prolongation)/i.test(x.change)){
+    x.uncertain=true;
+    for(const l of x.lots)if(Date.parse(l.deadline||x.deadline)<now)l.dateAConfirmer=true;
+  }
   // La fin de diffusion sert au tri des avis sans échéance et ne devient jamais une date de dépôt.
   if(!i&&raw.nature==='APPEL_OFFRE'&&!raw.datelimitereponse&&raw.datefindiffusion&&raw.datefindiffusion<today)
    for(const l of x.lots)if(!l.deadline)l.diffusionTerminee=true;
@@ -145,6 +152,7 @@ async function main(){
  const lire=require('./lecture.cjs'),now=Date.now();
  const national=require('./national.cjs'),dir=process.argv[2]||'donnees';
  const profiles=require('./profils.cjs'),run=profiles.scan().catch(()=>null);
+ const territoires=require('./territoires.cjs'),regions=territoires.scan().catch(()=>({}));
  const ted=national.scan(now).catch(e=>{console.warn('TED indisponible',e.message);return null});
  const b=await collect(0,now,(r,i)=>national.enrich(lire(r,i),r)),a=await collect(1,now,lire);
  const raw=await ted;
@@ -154,14 +162,20 @@ async function main(){
   b.rows=c;b.national=supp;console.log('TED',supp.stats);
  }catch(e){console.warn('TED non intégré',e.message)}
  if(!b.national){b.national={indisponible:true};console.log('::warning::TED incomplet, relevé BOAMP et APProch conservé')}
- let previous;
- try{previous=JSON.parse(fs.readFileSync(path.join(dir,'boamp.json'),'utf8')).portails}catch{}
+ let previous,precedent;
+ try{const ancien=JSON.parse(fs.readFileSync(path.join(dir,'boamp.json'),'utf8'));previous=ancien.portails;precedent=ancien.territoires}catch{}
  try{
   const c=structuredClone(b.rows),t=structuredClone(b.national);
   const portails=profiles.project(c.concat(t.rows||[]),await run||[],now,previous);
   if(Buffer.byteLength(JSON.stringify({...b,rows:c,national:t,portails}))>46500000)throw Error('Volume des liens excessif');
   b.rows=c;b.national=t;b.portails=portails;
  }catch(e){console.log('::warning::Index acheteurs indisponible · '+e.message.slice(0,100))}
+ try{
+  const supplement=territoires.assembler(b.rows.concat(b.national.rows||[],b.portails?.rows||[]),await regions,now,precedent);
+  if(Buffer.byteLength(JSON.stringify({...b,territoires:supplement}))>46800000)throw Error('Volume territorial excessif');
+  b.territoires=supplement;
+  for(const s of supplement.stat)console.log(s.k,s.total,'lus',s.communs,'rapprochés',s.ajouts,'compléments',s.erreur?'lecture en échec':'');
+ }catch(e){console.warn('::warning::Index territorial indisponible',e.message.slice(0,90))}
  publier(dir,b);publier(dir,a);
 }
 module.exports={sources,pages,collect,publier};

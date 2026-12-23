@@ -11,7 +11,12 @@ function visitHint(s){
  if(/\b(?:visite (?:est |sera )?(?:non obligatoire|facultative)|visite n est pas obligatoire|pas de visite|visite (?:est )?conseillee)\b/.test(t))return 'Visite à vérifier';
  return /\bvisite (?:du site |sur site |des lieux |prealable |de site )?(?:est |sera )?obligatoire\b/.test(t)?'Visite obligatoire signalée':'Visite à vérifier'
 }
-const depOf=s=>uniq(Array.from(String(s).matchAll(/\b(97[1-8]|98[678]|[0-9]{2})\d{2,3}\b/g),m=>m[0].length===5?({'97133':'977','97150':'978'}[m[0]]||m[1]):'').filter(validDep).concat(/FRY40|la r[eé]union/i.test(s)?['974']:[],/mayotte/i.test(s)?['976']:[]));
+const outreMer=[['971',/\b(guadeloupe|fry10)\b/],['972',/\b(martinique|fry20)\b/],['973',/\b(guyane|fry30)\b/],['974',/\b(la reunion|fry40)\b/],['975',/\bsaint pierre et miquelon\b/],['976',/\b(mayotte|fry50)\b/],['977',/\b(collectivite de saint barthelemy|gustavia)\b/],['978',/\b(collectivite de saint martin|marigot saint martin)\b/],['986',/\b(wallis et futuna|futuna|mata utu)\b/],['987',/\b(polynesie francaise|tahiti|papeete)\b/],['988',/\b(nouvelle caledonie|noumea)\b/]];
+function depOf(s){
+ const codes=uniq(Array.from(String(s).matchAll(/\b(\d{5})\b/g),m=>({'97133':'977','97150':'978'}[m[0]]||m[0].slice(0,/^9[78]/.test(m[0])?3:2))).filter(validDep));
+ const lieu=norm(s);
+ return uniq(codes.concat(outreMer.filter(([code,re])=>re.test(lieu)&&!(code==='971'&&codes.some(c=>c==='977'||c==='978'))).map(([code])=>code)));
+}
 // eForms distingue la candidature, l'offre et les demandes de renseignements.
 function dateDepot(p){
  const date=str(p?.['cbc:EndDate']),time=str(p?.['cbc:EndTime']);
@@ -34,6 +39,11 @@ function fromBoamp(r){
  const e=doc.EFORMS?.ContractNotice,n=f.natureMarche||{},loc=f.description?.lieuExecutionLivraison,place=str(n.lieuExecution)||[str(loc?.cp),str(loc?.ville)].filter(Boolean).join(' ');
  const area=depOf(place),service=list(r.type_marche).includes('SERVICES');
  const a={id:r.idweb,kind:'avis',title:str(r.objet),buyer:str(r.nomacheteur),published:r.dateparution,deadline:r.datelimitereponse||'',place,dept:area.length?area:list(r.code_departement_prestation||r.code_departement),certain:!!(area.length||r.code_departement_prestation?.length),lots:[],study:service&&/maitrise d oeuvre|architecte|diagnostic|etude de/.test(norm(r.objet)),url:'https://www.boamp.fr/pages/avis/?q=idweb%3A'+r.idweb};
+ const dateSource=str(f.delais?.receptionOffres||f.procedure?.dateReceptionOffres);
+ if(!rect&&r.nature==='APPEL_OFFRE'&&a.dept.some(d=>/^9[78]/.test(d))&&
+    /^\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d(?:\.\d+)?)?[+-]\d\d:\d\d$/.test(dateSource)&&
+    Number.isFinite(Date.parse(dateSource))&&a.deadline?.slice(0,16)===dateSource.slice(0,16)&&
+    /(?:Z|\+00:00)$/.test(a.deadline))a.deadline=dateSource;
  if(rect||r.nature==='RECTIFICATIF'){a.parent=rect?.avisInitial?.idWeb||r.idweb;a.change=str(rect?.infosRectif)||'Rectificatif à relire';a.uncertain=true}
  if(e){
    a.procedure=str(e['cbc:ID']);
@@ -63,6 +73,8 @@ function fromBoamp(r){
  }
  if(r.nature==='APPEL_OFFRE'&&!a.deadline)for(const l of a.lots)if(!l.deadline)l.dateAConfirmer=true;
  a.visit=a.lots.length===1?visitHint(JSON.stringify(doc)):e?visitHint(JSON.stringify({...e,'cac:ProcurementProjectLot':null})):visitHint(JSON.stringify(f.informComplementaire||{}));
+ const consigne=norm(str(f.informComplementaire?.oui?.visiteDetail));
+ if(consigne&&!a.visit)a.visit=/\binscri(?:re|ption|vent|t)\b/.test(consigne)?'Visite à vérifier · inscription mentionnée':'Visite à vérifier';
  return a;
 }
 function fromProject(r){

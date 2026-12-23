@@ -59,6 +59,22 @@ function enrich(a,r){
  const d=typeof r.donnees==='string'?JSON.parse(r.donnees):r.donnees,urls=[];
  JSON.stringify(d,(k,v)=>{if(/^(?:urlDocConsul|cbc:BuyerProfileURI|cbc:URI|cbc:EndpointID|cbc:AccessToolsURI|urlProfilAcheteur|urlProfilAch|URL_PROFIL_ACHETEUR|URL_DOCUMENT|URL_PARTICIPATION)$/.test(k))urls.push(v?.['#text']||v);return v});
  const p=profile(urls);if(p)a.profil=p;
+ // Conserver séparément les références du dossier et du destinataire des offres.
+ // Seules les adresses de fiches reconnues sont retenues, jamais les contacts.
+ const lots=arr(d?.EFORMS?.ContractNotice?.['cac:ProcurementProjectLot']);
+ if(lots.length&&lots.length===a.lots?.length){
+  const links=v=>unique(v.map(x=>profile([x?.['#text']||x])).filter(u=>u&&new URL(u).pathname!=='/'));
+  lots.forEach((lot,i)=>{
+   const terms=arr(lot['cac:TenderingTerms']);
+   const docs=links(terms.flatMap(t=>arr(t['cac:CallForTendersDocumentReference'])).flatMap(r=>arr(r['cac:Attachment'])).flatMap(x=>arr(x['cac:ExternalReference'])).map(x=>x['cbc:URI']));
+   const depots=links(terms.flatMap(t=>arr(t['cac:TenderRecipientParty'])).map(x=>x['cbc:EndpointID']));
+   const l=a.lots[i];
+   if(docs.length===1)l.document=docs[0];
+   if(depots.length===1)l.depot=depots[0];
+   if(docs.length>1||depots.length>1)l.liensMultiples=true;
+  });
+  if(a.lots.some(l=>l.document||l.depot||l.liensMultiples)&&!a.lots.every(l=>l.document===p&&!l.liensMultiples&&(!l.depot||l.depot===p)))delete a.profil;
+ }
  const ref=uuid(r.contractfolderid);if(ref)a.referenceUE=ref;
  return a;
 }
