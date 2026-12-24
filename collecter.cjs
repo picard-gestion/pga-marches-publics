@@ -73,6 +73,7 @@ async function collect(i,now,lecture,request=get){
  function add(raw){
   const x=lecture(raw,i);
   if(!x?.id||!x.lots?.length)throw Error('Fiche sans identifiant ou lots');
+  if(!i&&request===get)require('./controle.cjs').verifierBrut(raw,x);
   if(!i&&x.change&&!x.parent&&Date.parse(x.deadline)<now&&
      /(?:date limite|report|remise des (?:offres|plis)|prolongation)/i.test(x.change)){
     x.uncertain=true;
@@ -148,7 +149,7 @@ function publier(dir,flux){
  fs.writeFileSync(dest+'.tmp',s);fs.renameSync(dest+'.tmp',dest);
  console.log(flux.source,flux.total,'publications',flux.count,'fiches avec parents',flux.unlinked,'liens non retrouvés',Buffer.byteLength(s),'octets');
 }
-async function main(){
+async function main(reprise=false){
  const lire=require('./lecture.cjs'),now=Date.now();
  const national=require('./national.cjs'),dir=process.argv[2]||'donnees';
  const profiles=require('./profils.cjs'),run=profiles.scan().catch(()=>null);
@@ -176,6 +177,11 @@ async function main(){
   b.territoires=supplement;
   for(const s of supplement.stat)console.log(s.k,s.total,'lus',s.communs,'rapprochés',s.ajouts,'compléments',s.erreur?'lecture en échec':'');
  }catch(e){console.warn('::warning::Index territorial indisponible',e.message.slice(0,90))}
+ const audit=await require('./controle.cjs').bilan(dir,b,a);
+ if(audit.boamp.absents?.length||audit.approch.absents?.length){
+  if(!reprise)return main(true);
+  console.warn('::warning::Écarts persistants après deuxième collecte');
+ }
  publier(dir,b);publier(dir,a);
 }
 module.exports={sources,pages,collect,publier};
