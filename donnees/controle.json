@@ -1,9 +1,9 @@
 {
  "version": 1,
- "stamp": 1798124238525,
- "precedent": 1798102736222,
+ "stamp": 1798145417007,
+ "precedent": 1798124238525,
  "boamp": {
-  "lus": 6911,
+  "lus": 6919,
   "absents": []
  },
  "approch": {
@@ -21,8 +21,8 @@
   "url": "https://marches-publics.regionreunion.com/index.php/entreprise/consultation/506643?orgAcronyme=u6i",
   "heureAConfirmer": true
  },
- "lots": 29768,
- "avis": 11022,
+ "lots": 29777,
+ "avis": 11030,
  "projets": 4263,
  "autotest": true
 }
