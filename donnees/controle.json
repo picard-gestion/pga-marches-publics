@@ -1,0 +1,20 @@
+{
+ "version": 1,
+ "stamp": 1798089745933,
+ "precedent": 1798081075755,
+ "boamp": {
+  "lus": 6856,
+  "absents": []
+ },
+ "approch": {
+  "lus": 4250,
+  "absents": []
+ },
+ "indisponibles": [],
+ "perdus": [],
+ "alertes": [],
+ "lots": 29658,
+ "avis": 10966,
+ "projets": 4263,
+ "autotest": true
+}
