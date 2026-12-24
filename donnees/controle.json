@@ -1,9 +1,9 @@
 {
  "version": 1,
- "stamp": 1798102736222,
- "precedent": 1798089745933,
+ "stamp": 1798124238525,
+ "precedent": 1798102736222,
  "boamp": {
-  "lus": 6861,
+  "lus": 6911,
   "absents": []
  },
  "approch": {
@@ -14,22 +14,15 @@
   "portails"
  ],
  "perdus": [],
- "alertes": [
-  [
-   "26-118379",
-   [
-    "date"
-   ]
-  ]
- ],
+ "alertes": [],
  "horaire": {
   "id": "26-118379",
   "statut": "midi",
   "url": "https://marches-publics.regionreunion.com/index.php/entreprise/consultation/506643?orgAcronyme=u6i",
   "heureAConfirmer": true
  },
- "lots": 29665,
- "avis": 10972,
+ "lots": 29768,
+ "avis": 11022,
  "projets": 4263,
  "autotest": true
 }
