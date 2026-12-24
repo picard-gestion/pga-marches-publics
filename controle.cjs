@@ -67,6 +67,32 @@ async function recenser(flux){
   }catch{if(essai)return {indisponible:true}}
  }
 }
+async function verifierHoraire(b,request=fetch){
+ const a=b.rows.find(x=>x.id==='26-118379');
+ if(!a||a.clos||a.published!=='2026-12-08'||a.version||a.parent||a.change||a.updated||
+   !/k[eé]lonia/i.test(a.title)||a.lots.map(l=>l.no).join(',')!=='1,2,3,4,5,6'||
+   Date.parse(a.deadline)!==Date.parse('2027-02-19T12:00Z')||
+   a.lots.some(l=>l.deadline&&Date.parse(l.deadline)!==Date.parse(a.deadline))||
+   b.rows.some(r=>r.parent===a.id&&!r.clos))return null;
+ const url='https://marches-publics.regionreunion.com/index.php/entreprise/consultation/506643?orgAcronyme=u6i';
+ let statut='indisponible';
+ try{
+  const rep=await request(url,{signal:AbortSignal.timeout(16000),redirect:'error'});
+  if(!rep.ok)throw Error('Profil');
+  const texte=(await rep.text()).replace(/<[^>]*>/g,' ').replace(/&nbsp;|\s+/gi,' ').replace(/\s+/g,' ');
+  const m=texte.match(/limite de remise des plis.{0,80}?(\d\d\/\d\d\/\d{4} \d\d:\d\d)/i);
+  if(m&&texte.includes('2026-DBP-0363'))statut=m[1]==='19/02/2027 12:00'?'midi':'modifie';
+ }catch{}
+ a.horaireRegionModifie=statut==='modifie';
+ a.uncertain=true;
+ for(const l of a.lots)l.dateAConfirmer=true;
+ if(statut==='midi'){
+  a.deadlineBOAMP=a.deadline;
+  a.deadline='2027-02-19T12:00:00+04:00';
+  for(const l of a.lots)if(l.deadline)l.deadline=a.deadline;
+ }
+ return {id:a.id,statut,url,heureAConfirmer:true};
+}
 function autotest(){
  const a={id:'10-11',lots:[{no:'1'},{no:'2'}],deadline:'2030-01-01'},b={...a,lots:[{no:'1'}]};
  const test=comparer({rows:[a]},{stamp:1,rows:[b]});
@@ -78,14 +104,22 @@ function autotest(){
 }
 async function bilan(dir,b,a,lire=recenser){
  autotest();
+ const cas={id:'26-118379',title:'Kélonia',published:'2026-12-08',deadline:'2027-02-19T12:00:00Z',lots:Array.from({length:6},(_,i)=>({no:String(i+1)}))};
+ const copie=structuredClone(cas);
+ const page=async()=>({ok:true,text:async()=>'2026-DBP-0363 · Date et heure limite de remise des plis : 19/02/2027 12:00'});
+ await verifierHoraire({rows:[copie]},page);
+ if(copie.deadline!=='2027-02-19T12:00:00+04:00'||copie.lots.length!==6||await verifierHoraire({rows:[{...cas,version:'02'}]},page)!==null)
+  throw Error('Autotest heure de remise et rectificatif');
  let ancien;
  try{ancien=JSON.parse(fs.readFileSync(path.join(dir,'boamp.json'),'utf8'))}catch{}
  if(b.stamp!==a.stamp)throw Error('Relevés décalés');
  const [boamp,approch]=await Promise.all([lire(b),lire(a)]);
+ const horaire=await verifierHoraire(b);
  const {alertes,perdus}=comparer(ancien,b);
  const indisponibles=[...(b.national?.indisponible||!b.national?['TED']:[]),
   ...['portails','territoires'].filter((k,i)=>b[k]?.stat?.length!==[10,6][i]||b[k].stat.some(s=>s.erreur))];
- const resume={version:1,stamp:b.stamp,precedent:ancien?.stamp||null,boamp,approch,indisponibles,perdus,alertes,
+ if(horaire&&horaire.statut!=='midi')indisponibles.push('Horaire régional à revoir');
+ const resume={version:1,stamp:b.stamp,precedent:ancien?.stamp||null,boamp,approch,indisponibles,perdus,alertes,horaire,
   lots:b.rows.reduce((n,r)=>n+r.lots.length,0),avis:b.rows.length,projets:a.rows.length,autotest:true};
  if(boamp.indisponible||approch.indisponible||boamp.absents?.length||approch.absents?.length||indisponibles.length||perdus.length||alertes.length)
   console.warn('::warning::Contrôle à examiner · voir le rapport de collecte');
@@ -96,5 +130,5 @@ async function bilan(dir,b,a,lire=recenser){
  console.log('Contrôle croisé',JSON.stringify(compact));
  return resume;
 }
-module.exports={bilan,comparer,verifierBrut,autotest,recenser};
+module.exports={bilan,comparer,verifierBrut,autotest,recenser,verifierHoraire};
 if(require.main===module)autotest();
