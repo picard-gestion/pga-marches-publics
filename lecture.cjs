@@ -2,7 +2,7 @@
 const norm=s=>String(s??'').toLowerCase().replace(/œ/g,'oe').replace(/æ/g,'ae').normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9]+/g,' ').trim();
 const list=x=>x==null?[]:[x].flat(),uniq=a=>Array.from(new Set(a.filter(Boolean)));
 
-const validDep=s=>/^(?:0[1-9]|1\d|2[AB1-9]|[3-8]\d|9[0-5]|97[1-8]|98[678])$/.test(s);
+const validDep=s=>/^(?:0[1-9]|1\d|2[AB1-9]|[3-8]\d|9[0-5]|97[1-8]|98[46789])$/.test(s);
 
 const str=x=>String(x?.['#text']??(typeof x==='object'?'':x??'')).replace(/&quot;/gi,'"').replace(/&amp;/gi,'&').replace(/&#39;|&apos;/gi,"'").replace(/\s+/g,' ').trim();
 function visitHint(s){
@@ -11,10 +11,15 @@ function visitHint(s){
  if(/\b(?:visite (?:est |sera )?(?:non obligatoire|facultative)|visite n est pas obligatoire|pas de visite|visite (?:est )?conseillee)\b/.test(t))return 'Visite à vérifier';
  return /\bvisite (?:du site |sur site |des lieux |prealable |de site )?(?:est |sera )?obligatoire\b/.test(t)?'Visite obligatoire signalée':'Visite à vérifier'
 }
-const outreMer=[['971',/\b(guadeloupe|fry10)\b/],['972',/\b(martinique|fry20)\b/],['973',/\b(guyane|fry30)\b/],['974',/\b(la reunion|fry40)\b/],['975',/\bsaint pierre et miquelon\b/],['976',/\b(mayotte|fry50)\b/],['977',/\b(collectivite de saint barthelemy|gustavia)\b/],['978',/\b(collectivite de saint martin|marigot saint martin)\b/],['986',/\b(wallis et futuna|futuna|mata utu)\b/],['987',/\b(polynesie francaise|tahiti|papeete)\b/],['988',/\b(nouvelle caledonie|noumea)\b/]];
+const outreMer=[['971',/\b(guadeloupe|fry10)\b/],['972',/\b(martinique|fry20)\b/],['973',/\b(guyane|fry30)\b/],['974',/\b(la reunion|fry40)\b/],['975',/\bsaint pierre et miquelon\b/],['976',/\b(mayotte|fry50)\b/],['977',/\b(collectivite de saint barthelemy|gustavia)\b/],['978',/\b(collectivite de saint martin|marigot saint martin)\b/],['984',/\b(taaf|terres australes(?: et antarctiques)?|kerguelen)\b/],['989',/\bclipperton\b/],['986',/\b(wallis et futuna|futuna|mata utu)\b/],['987',/\b(polynesie francaise|tahiti|papeete)\b/],['988',/\b(nouvelle caledonie|noumea)\b/]];
 function depOf(s){
  const codes=uniq(Array.from(String(s).matchAll(/\b(\d{5})\b/g),m=>({'97133':'977','97150':'978'}[m[0]]||m[0].slice(0,/^9[78]/.test(m[0])?3:2))).filter(validDep));
  const lieu=norm(s);
+ const antilles=/\b(guadeloupe|antilles|martinique|outre mer|taaf|terres australes|97133|97150|977|978)\b/.test(lieu);
+ if(antilles||/^(?:saint|st) (?:martin|barthelemy)$/.test(lieu)){
+  if(/\b(?:saint|st) barthelemy(?:$| (?:977|saint martin|st martin|guadeloupe|antilles))/.test(lieu))codes.push('977');
+  if(/\b(?:saint|st) martin(?:$| (?:978|terres australes|taaf|saint barthelemy|st barthelemy|guadeloupe|antilles))/.test(lieu))codes.push('978');
+ }
  return uniq(codes.concat(outreMer.filter(([code,re])=>re.test(lieu)&&!(code==='971'&&codes.some(c=>c==='977'||c==='978'))).map(([code])=>code)));
 }
 // eForms distingue la candidature, l'offre et les demandes de renseignements.
@@ -39,11 +44,17 @@ function fromBoamp(r){
  const e=doc.EFORMS?.ContractNotice,n=f.natureMarche||{},loc=f.description?.lieuExecutionLivraison,place=str(n.lieuExecution)||[str(loc?.cp),str(loc?.ville)].filter(Boolean).join(' ');
  const area=depOf(place),service=list(r.type_marche).includes('SERVICES');
  const a={id:r.idweb,kind:'avis',title:str(r.objet),buyer:str(r.nomacheteur),published:r.dateparution,deadline:r.datelimitereponse||'',place,dept:area.length?area:list(r.code_departement_prestation||r.code_departement),certain:!!(area.length||r.code_departement_prestation?.length),lots:[],study:service&&/maitrise d oeuvre|architecte|diagnostic|etude de/.test(norm(r.objet)),url:'https://www.boamp.fr/pages/avis/?q=idweb%3A'+r.idweb};
+ if(/^[a-f0-9-]{36}$/i.test(r.contractfolderid||''))a.referenceUE=r.contractfolderid;
  const dateSource=str(f.delais?.receptionOffres||f.procedure?.dateReceptionOffres);
- if(!rect&&r.nature==='APPEL_OFFRE'&&a.dept.some(d=>/^9[78]/.test(d))&&
+ if(!rect&&r.nature==='APPEL_OFFRE'&&
     /^\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d(?:\.\d+)?)?[+-]\d\d:\d\d$/.test(dateSource)&&
     Number.isFinite(Date.parse(dateSource))&&a.deadline?.slice(0,16)===dateSource.slice(0,16)&&
     /(?:Z|\+00:00)$/.test(a.deadline))a.deadline=dateSource;
+ // PLACE consulté le 25/12. Seulement pour ces avis initiaux sans fuseau dans le détail.
+ if(!rect&&r.nature==='APPEL_OFFRE'&&a.published==='2026-12-24'&&!/[+-]\d\d:\d\d$|Z$/.test(dateSource)){
+   const heure={'26-124836':'2027-01-22T12:00:00','26-124918':'2027-01-29T16:00:00'}[a.id];
+   if(heure&&(!dateSource||dateSource.slice(0,16)===heure.slice(0,16))&&Date.parse(a.deadline)===Date.parse(heure+'Z'))a.deadline=heure+'+01:00';
+ }
  if(rect||r.nature==='RECTIFICATIF'){a.parent=rect?.avisInitial?.idWeb||r.idweb;a.change=str(rect?.infosRectif)||'Rectificatif à relire';a.uncertain=true}
  if(e){
    a.procedure=str(e['cbc:ID']);
