@@ -1,7 +1,7 @@
 {
  "version": 1,
- "stamp": 1798397528810,
- "precedent": 1798361310636,
+ "stamp": 1798415420034,
+ "precedent": 1798397528810,
  "boamp": {
   "lus": 6939,
   "absents": []
@@ -10,7 +10,9 @@
   "lus": 4461,
   "absents": []
  },
- "indisponibles": [],
+ "indisponibles": [
+  "portails"
+ ],
  "perdus": [],
  "alertes": [],
  "horaire": {
